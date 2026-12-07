@@ -1,17 +1,12 @@
-/*Hook personalizado que conecta las pantallas de HU-2 con la sesión, los datos compartidos y los servicios de almacenamiento.*/
+/*Hook personalizado que conecta las pantallas de HU-2 con la sesión, los datos compartidos y el backend REST.*/
 
-import { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { useData } from "../../context/DataContext";
-
-import {
-  localesService,
-  productosService
-} from "../../services/storageService";
+import { localesService } from "../../services/storageService";
 
 export function useHU2() {
   const { currentUser, currentRole } = useAuth();
-  const { locales, productos } = useData();
+  const { locales, categorias, productos } = useData();
 
   const localId =
     currentRole === "local"
@@ -26,31 +21,9 @@ export function useHU2() {
     producto => producto.localId === localId
   );
 
-  const [categoriasLocal, setCategoriasLocal] = useState([]);
-
-  useEffect(() => {
-    function actualizarCategorias() {
-      setCategoriasLocal(
-        localId
-          ? productosService.getCategorias(localId)
-          : []
-      );
-    }
-
-    actualizarCategorias();
-
-    window.addEventListener(
-      "pw_storage_updated",
-      actualizarCategorias
-    );
-
-    return () => {
-      window.removeEventListener(
-        "pw_storage_updated",
-        actualizarCategorias
-      );
-    };
-  }, [localId]);
+  const categoriasLocal = categorias
+    .filter(cat => cat.localId === localId)
+    .sort((a, b) => a.orden - b.orden);
 
   function verificarLocal() {
     if (!localId || !local) {
@@ -60,7 +33,7 @@ export function useHU2() {
     }
   }
 
-  function actualizarPerfil(cambios) {
+  async function actualizarPerfil(cambios) {
     verificarLocal();
 
     const permitido = [
@@ -77,7 +50,7 @@ export function useHU2() {
       )
     );
 
-    const resultado = localesService.update(
+    const resultado = await localesService.update(
       localId,
       datos
     );
@@ -91,10 +64,10 @@ export function useHU2() {
     return resultado;
   }
 
-  function actualizarHorario(horarioAtencion) {
+  async function actualizarHorario(horarioAtencion) {
     verificarLocal();
 
-    const resultado = localesService.update(
+    const resultado = await localesService.update(
       localId,
       { horarioAtencion }
     );
@@ -108,7 +81,7 @@ export function useHU2() {
     return resultado;
   }
 
-  function cambiarEstadoLocal(nuevoEstado, motivo = null) {
+  async function cambiarEstadoLocal(nuevoEstado, motivo = null) {
     verificarLocal();
 
     const estadosPermitidos = [
@@ -121,7 +94,7 @@ export function useHU2() {
       throw new Error("Estado del local no válido.");
     }
 
-    const resultado = localesService.updateEstado(
+    const resultado = await localesService.updateEstado(
       localId,
       nuevoEstado,
       motivo

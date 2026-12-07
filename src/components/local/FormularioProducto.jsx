@@ -207,7 +207,7 @@ export default function FormularioProducto({
     return Object.keys(nuevosErrores).length === 0;
   }
 
-  function guardar(evento) {
+  async function guardar(evento) {
     evento.preventDefault();
 
     if (!validar() || guardando) return;
@@ -240,11 +240,10 @@ export default function FormularioProducto({
           }
         : {
             ...datos,
-            id: `prod-${crypto.randomUUID()}`,
             gruposOpciones: []
           };
 
-      const resultado = productosService.save(productoGuardado);
+      const resultado = await productosService.save(productoGuardado);
 
       if (!resultado) {
         throw new Error("No se pudo guardar el producto.");

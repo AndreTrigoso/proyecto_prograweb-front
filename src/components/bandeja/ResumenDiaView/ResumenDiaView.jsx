@@ -22,7 +22,7 @@ export function ResumenDiaView({ onSelectPedido, onShowNotification }) {
   const [paginaActual, setPaginaActual] = useState(1);
   const itemsPorPagina = 7;
 
-  const activeLocalId = currentUser?.localId || 'loc-central';
+  const activeLocalId = currentUser?.localId || locales[0]?.id || null;
   const activeLocal = locales.find(l => l.id === activeLocalId) || locales[0];
 
   const pedidosLocal = pedidos.filter(p => p.localId === activeLocalId);

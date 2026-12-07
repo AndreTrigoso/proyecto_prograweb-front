@@ -126,9 +126,9 @@ export default function DetallePedido() {
   const ventana = ventanaCancelacion(pedido, ahora);
   const ubicacion = pedido.local?.ubicacionCampus;
 
-  const cancelar = () => {
+  const cancelar = async () => {
     try {
-      misPedidosService.cancelar(pedido.id, currentUser.id);
+      await misPedidosService.cancelar(pedido.id, currentUser.id);
       toast.success('Pedido cancelado', `Cancelaste ${pedido.codigoPedido}. ${pedido.nombreLocal} ya no lo preparará.`);
     } catch (e) {
       toast.error('No se pudo cancelar', e.message);

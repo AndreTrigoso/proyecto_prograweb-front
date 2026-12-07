@@ -124,7 +124,7 @@ export default function PerfilLocal() {
     );
   }
 
-  function guardar(e) {
+  async function guardar(e) {
     e.preventDefault();
     const nuevosErrores = {};
 
@@ -150,7 +150,7 @@ export default function PerfilLocal() {
     setGuardando(true);
 
     try {
-      actualizarPerfil({
+      await actualizarPerfil({
         ...formulario,
         nombreComercial: formulario.nombreComercial.trim(),
         descripcion: formulario.descripcion.trim(),

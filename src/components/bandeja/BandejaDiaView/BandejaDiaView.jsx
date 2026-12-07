@@ -22,7 +22,7 @@ export function BandejaDiaView({
   onShowNotification
 }) {
   const { currentUser } = useAuth();
-  const { pedidos } = useData();
+  const { pedidos, locales } = useData();
 
   const [agruparPor, setAgruparPor] = useState('estado'); // 'estado' | 'hora'
   const [groupMenuOpen, setGroupMenuOpen] = useState(false);
@@ -32,7 +32,7 @@ export function BandejaDiaView({
   // Modal de confirmación destructiva para "No recogido"
   const [pedidoNoRecogido, setPedidoNoRecogido] = useState(null);
 
-  const activeLocalId = currentUser?.localId || 'loc-central';
+  const activeLocalId = currentUser?.localId || locales[0]?.id || null;
 
   // Todos los pedidos del local actual
   const todosPedidosLocal = pedidos.filter(p => p.localId === activeLocalId);
@@ -69,64 +69,84 @@ export function BandejaDiaView({
   };
 
   // Handlers de transición de estado
-  const handlePasarAPreparacion = (e, pedido) => {
+  const handlePasarAPreparacion = async (e, pedido) => {
     e.stopPropagation();
-    pedidosService.pasarAPreparacion(pedido.id);
-    if (onShowNotification) {
-      onShowNotification({
-        type: 'info',
-        title: `${pedido.codigoPedido} en preparación`,
-        message: `El pedido de ${pedido.comensalNombre} pasó a cocina.`
-      });
+    try {
+      await pedidosService.pasarAPreparacion(pedido.id);
+      if (onShowNotification) {
+        onShowNotification({
+          type: 'info',
+          title: `${pedido.codigoPedido} en preparación`,
+          message: `El pedido de ${pedido.comensalNombre} pasó a cocina.`
+        });
+      }
+    } catch (err) {
+      onShowNotification?.({ type: 'danger', title: 'Error', message: err.message });
     }
   };
 
-  const handleMarcarListo = (e, pedido) => {
+  const handleMarcarListo = async (e, pedido) => {
     e.stopPropagation();
-    pedidosService.marcarComoListo(pedido.id);
-    if (onShowNotification) {
-      onShowNotification({
-        type: 'success',
-        title: `${pedido.codigoPedido} listo para recoger`,
-        message: `Se notificó a ${pedido.comensalNombre} que su pedido está listo.`
-      });
+    try {
+      await pedidosService.marcarComoListo(pedido.id);
+      if (onShowNotification) {
+        onShowNotification({
+          type: 'success',
+          title: `${pedido.codigoPedido} listo para recoger`,
+          message: `Se notificó a ${pedido.comensalNombre} que su pedido está listo.`
+        });
+      }
+    } catch (err) {
+      onShowNotification?.({ type: 'danger', title: 'Error', message: err.message });
     }
   };
 
-  const handleEntregarPedido = (e, pedido) => {
+  const handleEntregarPedido = async (e, pedido) => {
     e.stopPropagation();
-    pedidosService.entregar(pedido.id);
-    if (onShowNotification) {
-      onShowNotification({
-        type: 'success',
-        title: `${pedido.codigoPedido} entregado`,
-        message: `Pedido entregado exitosamente a ${pedido.comensalNombre}.`
-      });
+    try {
+      await pedidosService.entregar(pedido.id);
+      if (onShowNotification) {
+        onShowNotification({
+          type: 'success',
+          title: `${pedido.codigoPedido} entregado`,
+          message: `Pedido entregado exitosamente a ${pedido.comensalNombre}.`
+        });
+      }
+    } catch (err) {
+      onShowNotification?.({ type: 'danger', title: 'Error', message: err.message });
     }
   };
 
-  const handleConfirmRechazo = (pedidoId, categoria, detalle) => {
-    const ped = pedidosService.rechazar(pedidoId, categoria, detalle);
-    setPedidoARechazar(null);
-    if (onShowNotification && ped) {
-      onShowNotification({
-        type: 'danger',
-        title: `Pedido ${ped.codigoPedido} rechazado`,
-        message: `Motivo registrado: ${categoria} — "${detalle}"`
-      });
+  const handleConfirmRechazo = async (pedidoId, categoria, detalle) => {
+    try {
+      const ped = await pedidosService.rechazar(pedidoId, categoria, detalle);
+      setPedidoARechazar(null);
+      if (onShowNotification && ped) {
+        onShowNotification({
+          type: 'danger',
+          title: `Pedido ${ped.codigoPedido} rechazado`,
+          message: `Motivo registrado: ${categoria} — "${detalle}"`
+        });
+      }
+    } catch (err) {
+      onShowNotification?.({ type: 'danger', title: 'Error', message: err.message });
     }
   };
 
-  const handleConfirmNoRecogido = () => {
+  const handleConfirmNoRecogido = async () => {
     if (!pedidoNoRecogido) return;
-    const ped = pedidosService.marcarNoRecogido(pedidoNoRecogido.id);
-    setPedidoNoRecogido(null);
-    if (onShowNotification && ped) {
-      onShowNotification({
-        type: 'danger',
-        title: `${ped.codigoPedido} marcado como no recogido`,
-        message: `El pedido vencido de ${ped.comensalNombre} fue retirado de la bandeja.`
-      });
+    try {
+      const ped = await pedidosService.marcarNoRecogido(pedidoNoRecogido.id);
+      setPedidoNoRecogido(null);
+      if (onShowNotification && ped) {
+        onShowNotification({
+          type: 'danger',
+          title: `${ped.codigoPedido} marcado como no recogido`,
+          message: `El pedido vencido de ${ped.comensalNombre} fue retirado de la bandeja.`
+        });
+      }
+    } catch (err) {
+      onShowNotification?.({ type: 'danger', title: 'Error', message: err.message });
     }
   };
 

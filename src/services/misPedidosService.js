@@ -1,7 +1,4 @@
-/* HU-4 · Pedidos del comensal.
-   Crea pedidos con la forma del contrato (CONTRATO_DATOS · Pedido) para que la bandeja del local (HU-5) los vea,
-   y solo deja ver o cancelar los pedidos del propio comensal.
-   En la Entrega 2 estas funciones pasan a ser llamadas a la API REST sin que cambien las pantallas. */
+/* HU-4 · Pedidos del comensal conectados al backend REST (http://localhost:3005/pedidos). */
 import { localesService, pedidosService, productosService } from './storageService';
 import { catalogoService } from './catalogoService';
 import { ApiError } from './ApiError';
@@ -12,7 +9,6 @@ import {
 
 const redondear = (n) => Math.round(n * 100) / 100;
 
-// Pedidos activos por franja de hoy en un local: { '11:30': 2, ... }
 function ocupacionDe(localId, ahora) {
   const fecha = fechaCorta(ahora);
   return pedidosService.getByLocal(localId)
@@ -39,8 +35,8 @@ export const misPedidosService = {
     return { local, verificados, problemas, minutosPrep, ocupacion, franjas, horario, ultima, fecha: fechaCorta(ahora) };
   },
 
-  /* 4.1 → 4.2 · Valida todo otra vez (el local pudo cambiar mientras el comensal elegía) y crea el pedido. */
-  confirmar({ usuario, localId, items, horaRecojo }, ahora = new Date()) {
+  /* 4.1 → 4.2 · Valida todo y crea el pedido en PostgreSQL vía POST /pedidos. */
+  async confirmar({ usuario, localId, items, horaRecojo }, ahora = new Date()) {
     if (!usuario) throw new ApiError('NO_AUTENTICADO', 'Inicia sesión para confirmar tu pedido.', { status: 401 });
     if (!items?.length) throw new ApiError('CARRITO_VACIO', 'Tu carrito está vacío.', { status: 400 });
 
@@ -60,7 +56,6 @@ export const misPedidosService = {
       throw e;
     }
 
-    // Copia congelada de los ítems con los precios vigentes (CarritoItem del contrato).
     const congelados = items.map((item) => {
       const v = verificados.find((x) => x.itemCarritoId === item.itemCarritoId);
       const unitario = precioUnitario(v.precioBase, v.opcionesSeleccionadas);
@@ -78,12 +73,8 @@ export const misPedidosService = {
       };
     });
 
-    const pedido = pedidosService.create({
+    const pedido = await pedidosService.create({
       comensalId: usuario.id,
-      comensalNombre: [usuario.nombres, usuario.apellidos?.split(' ')[0]].filter(Boolean).join(' '),
-      comensalCorreo: usuario.correo,
-      comensalTelefono: usuario.telefono,
-      comensalHistorial: `${usuario.pedidosTotales ?? 0} pedidos · ${usuario.pedidosNoRecogidos ?? 0} no recogidos`,
       localId,
       items: congelados,
       total: redondear(congelados.reduce((s, i) => s + i.subtotal, 0)),
@@ -99,17 +90,17 @@ export const misPedidosService = {
     return pedidosService.getByComensal(comensalId).map(conLocal).sort(masReciente);
   },
 
-  /* 4.2 / 4.4 · Un pedido del propio comensal (los de otros comensales no se muestran). */
+  /* 4.2 / 4.4 · Un pedido del propio comensal. */
   obtener(pedidoId, comensalId) {
     const pedido = pedidosService.getById(pedidoId);
-    if (!pedido || pedido.comensalId !== comensalId) {
+    if (!pedido || pedido.comensalId !== String(comensalId)) {
       throw new ApiError('PEDIDO_NO_EXISTE', 'No encontramos ese pedido entre los tuyos.', { status: 404 });
     }
     return conLocal(pedido);
   },
 
-  /* 4.5 · Cancelar dentro de la ventana permitida. */
-  cancelar(pedidoId, comensalId, ahora = new Date()) {
+  /* 4.5 · Cancelar dentro de la ventana permitida vía PATCH /pedidos/:id/estado. */
+  async cancelar(pedidoId, comensalId, ahora = new Date()) {
     const pedido = this.obtener(pedidoId, comensalId);
     const v = ventanaCancelacion(pedido, ahora);
     if (!v.puede) {
@@ -120,11 +111,11 @@ export const misPedidosService = {
           : 'Este pedido ya no se puede cancelar.';
       throw new ApiError('CANCELACION_FUERA_DE_VENTANA', mensaje, { status: 409 });
     }
-    return conLocal(pedidosService.cancelar(pedidoId, 'Cancelado por el comensal desde la aplicación.'));
+    const actualizado = await pedidosService.cancelar(pedidoId, 'Cancelado por el comensal desde la aplicación.');
+    return conLocal(actualizado);
   },
 
-  /* 4.3 · «Repetir»: líneas para volver al carrito con los precios y opciones de hoy.
-     Los productos agotados, retirados o cuyas opciones ya no existen se omiten. */
+  /* 4.3 · «Repetir»: líneas para volver al carrito con los precios y opciones de hoy. */
   lineasParaRepetir(pedido) {
     const lineas = [];
     const omitidos = [];

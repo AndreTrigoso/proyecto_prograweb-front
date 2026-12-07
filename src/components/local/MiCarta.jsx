@@ -81,7 +81,7 @@ export default function MiCarta() {
     setErrorCategoria("");
   }
 
-  function guardarCategoria(evento) {
+  async function guardarCategoria(evento) {
     evento.preventDefault();
     const nombre = nombreCategoria.trim();
 
@@ -92,14 +92,14 @@ export default function MiCarta() {
 
     try {
       if (categoriaEditando) {
-        productosService.editarCategoria(
+        await productosService.editarCategoria(
           localId,
           categoriaEditando.id,
           nombre
         );
         mostrarMensaje("Categoría actualizada correctamente.");
       } else {
-        productosService.crearCategoria(localId, nombre);
+        await productosService.crearCategoria(localId, nombre);
         mostrarMensaje("Categoría registrada correctamente.");
       }
 
@@ -109,7 +109,7 @@ export default function MiCarta() {
     }
   }
 
-  function eliminarCategoria(categoria) {
+  async function eliminarCategoria(categoria) {
     setMensaje("");
 
     const cantidad = productosLocal.filter(
@@ -131,7 +131,7 @@ export default function MiCarta() {
     }
 
     try {
-      productosService.eliminarCategoria(localId, categoria.id);
+      await productosService.eliminarCategoria(localId, categoria.id);
 
       if (categoriaActiva === categoria.id) {
         setCategoriaActiva("todas");
@@ -147,7 +147,7 @@ export default function MiCarta() {
     }
   }
 
-  function eliminarProducto(producto) {
+  async function eliminarProducto(producto) {
     if (
       !localId ||
       producto.localId !== localId ||
@@ -164,7 +164,7 @@ export default function MiCarta() {
     }
 
     try {
-      productosService.delete(producto.id);
+      await productosService.delete(producto.id);
       mostrarMensaje("Producto eliminado correctamente.");
     } catch (error) {
       mostrarMensaje(error.message || "No se pudo eliminar.", "error");

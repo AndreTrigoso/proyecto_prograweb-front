@@ -11,13 +11,13 @@ import { useData } from '../../context/DataContext';
  */
 export function Sidebar({ currentSection, onSectionChange }) {
   const { currentRole, currentUser } = useAuth();
-  const { pedidos, productos } = useData();
+  const { pedidos, productos, locales } = useData();
 
   if (currentRole !== 'local' && currentRole !== 'administrador') {
     return null;
   }
 
-  const activeLocalId = currentUser?.localId || 'loc-central';
+  const activeLocalId = currentUser?.localId || locales[0]?.id || null;
 
   // Contar pedidos activos en cola (recibidos + en_preparacion + listos no vencidos)
   const pedidosLocal = pedidos.filter(p => p.localId === activeLocalId);

@@ -2,8 +2,9 @@ import React from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
-import { DataProvider } from './context/DataContext';
+import { DataProvider, useData } from './context/DataContext';
 import { ToastProvider, useToast } from './context/ToastContext';
+import api from './services/api.js';
 import {
   Header,
   ComensalTabs,
@@ -34,6 +35,7 @@ const seccionDeRuta = (pathname) => {
 
 function MainLayout() {
   const { currentRole } = useAuth();
+  const { backendOnline, loading, refreshAll } = useData();
   const { notify: showToast } = useToast();
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -43,6 +45,45 @@ function MainLayout() {
 
   return (
     <div className="app-container">
+      {!loading && !backendOnline && (
+        <div
+          role="alert"
+          style={{
+            backgroundColor: '#B4322B',
+            color: '#FFFFFF',
+            padding: '10px 20px',
+            fontSize: '13px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '12px',
+            flexWrap: 'wrap'
+          }}
+        >
+          <span>
+            {api.baseUrl
+              ? <>No hay conexión con el backend (<code>{api.baseUrl}</code>). Verifica que el servidor esté disponible.</>
+              : <>Configura <code>BASE_URL</code> en <code>frontend/src/services/api.js</code> con la URL de tu backend en Vercel.</>}
+          </span>
+          <button
+            type="button"
+            onClick={refreshAll}
+            style={{
+              backgroundColor: '#FFFFFF',
+              color: '#B4322B',
+              border: 'none',
+              borderRadius: '6px',
+              padding: '4px 12px',
+              fontSize: '12px',
+              fontWeight: '600',
+              cursor: 'pointer'
+            }}
+          >
+            Reintentar
+          </button>
+        </div>
+      )}
+
       {/* Cabecera Adaptativa */}
       <Header
         activeTab={activeComensalTab}

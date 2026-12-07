@@ -1,108 +1,335 @@
-import initialSeeds from '../data/seeds.json';
+import api from './api.js';
 
-const STORAGE_KEYS = {
-  USUARIOS: 'pw_cafeterias_usuarios',
-  LOCALES: 'pw_cafeterias_locales',
-  CATEGORIAS: 'pw_cafeterias_categorias',
-  PRODUCTOS: 'pw_cafeterias_productos',
-  PEDIDOS: 'pw_cafeterias_pedidos',
-  VALORACIONES: 'pw_cafeterias_valoraciones',
-  SESSION: 'pw_cafeterias_session',
-  INIT_FLAG: 'pw_cafeterias_initialized_v2'
+const SESSION_KEY = 'pw_cafeterias_session';
+
+const LEGACY_BUSINESS_KEYS = [
+  'pw_cafeterias_usuarios',
+  'pw_cafeterias_locales',
+  'pw_cafeterias_categorias',
+  'pw_cafeterias_productos',
+  'pw_cafeterias_pedidos',
+  'pw_cafeterias_valoraciones',
+  'pw_cafeterias_initialized_v2'
+];
+
+const DIAS_ORDEN = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
+
+// Almacenamiento volátil en memoria: se llena EXCLUSIVAMENTE desde el backend (PostgreSQL).
+// Si el backend está apagado, todas las colecciones permanecen vacías ([]).
+const memoryStore = {
+  usuarios: [],
+  locales: [],
+  categorias: [],
+  productos: [],
+  pedidos: [],
+  valoraciones: []
 };
 
-/**
- * Inicializa el almacenamiento local con los datos semilla si es la primera vez.
- */
-export function initializeStorage(forceReset = false) {
-  const isInitialized = localStorage.getItem(STORAGE_KEYS.INIT_FLAG);
+let backendOnline = false;
 
-  if (!isInitialized || forceReset) {
-    localStorage.setItem(STORAGE_KEYS.USUARIOS, JSON.stringify(initialSeeds.usuarios || []));
-    localStorage.setItem(STORAGE_KEYS.LOCALES, JSON.stringify(initialSeeds.locales || []));
-    localStorage.setItem(STORAGE_KEYS.CATEGORIAS, JSON.stringify(initialSeeds.categorias || []));
-    localStorage.setItem(STORAGE_KEYS.PRODUCTOS, JSON.stringify(initialSeeds.productos || []));
-    localStorage.setItem(STORAGE_KEYS.PEDIDOS, JSON.stringify(initialSeeds.pedidos || []));
-    localStorage.setItem(STORAGE_KEYS.VALORACIONES, JSON.stringify(initialSeeds.valoraciones || []));
-    localStorage.setItem(STORAGE_KEYS.INIT_FLAG, 'true');
-
-  }
-}
-
-// Helpers genéricos de lectura y escritura
-function getCollection(key) {
-  initializeStorage();
+// Limpia cualquier dato antiguo de localStorage de la Entrega 1 para que nunca se muestren datos sin backend.
+export function clearLegacyBusinessStorage() {
   try {
-    const data = localStorage.getItem(key);
-    return data ? JSON.parse(data) : [];
-  } catch (error) {
-    console.error(`Error reading ${key} from storage:`, error);
-    return [];
+    LEGACY_BUSINESS_KEYS.forEach((key) => localStorage.removeItem(key));
+  } catch {
+    // ignorar si localStorage no está disponible
   }
 }
 
-function saveCollection(key, items) {
+clearLegacyBusinessStorage();
+
+function emitStorageUpdate(key = 'all') {
+  window.dispatchEvent(new CustomEvent('pw_storage_updated', { detail: { key } }));
+}
+
+function setBackendStatus(online) {
+  backendOnline = online;
+  window.dispatchEvent(new CustomEvent('pw_backend_status', { detail: { online } }));
+}
+
+export function isBackendOnline() {
+  return backendOnline;
+}
+
+export function clearAllMemoryData() {
+  memoryStore.usuarios = [];
+  memoryStore.locales = [];
+  memoryStore.categorias = [];
+  memoryStore.productos = [];
+  memoryStore.pedidos = [];
+  memoryStore.valoraciones = [];
+  setBackendStatus(false);
+  emitStorageUpdate('cleared');
+}
+
+function handleApiError(error) {
+  if (error?.isNetworkError || error?.status === 0) {
+    clearAllMemoryData();
+    usuariosService.setCurrentSession(null);
+  }
+  throw error;
+}
+
+/* ==================== NORMALIZADORES (Backend Sequelize -> Contrato Frontend) ==================== */
+
+export function normalizarUsuario(u) {
+  if (!u) return null;
+  return {
+    id: String(u.id),
+    rol: u.rol,
+    correo: u.correo,
+    telefono: u.telefono ?? '',
+    nombres: u.nombres ?? '',
+    apellidos: u.apellidos ?? '',
+    pedidosTotales: Number(u.pedidosTotales ?? 0),
+    pedidosNoRecogidos: Number(u.pedidosNoRecogidos ?? 0),
+    localId: u.localId != null ? String(u.localId) : null,
+    estadoCuenta: u.estadoCuenta ?? 'activo',
+    motivoBloqueo: u.motivoBloqueo ?? null,
+    fechaRegistro: u.fechaRegistro ?? null
+  };
+}
+
+export function normalizarLocal(l) {
+  if (!l) return null;
+  const horarios = Array.isArray(l.horarioAtencion)
+    ? [...l.horarioAtencion]
+        .map((h) => ({
+          dia: h.dia,
+          abierto: Boolean(h.abierto),
+          horaApertura: h.horaApertura,
+          horaCierre: h.horaCierre
+        }))
+        .sort((a, b) => DIAS_ORDEN.indexOf(a.dia) - DIAS_ORDEN.indexOf(b.dia))
+    : [];
+
+  return {
+    id: String(l.id),
+    nombreComercial: l.nombreComercial,
+    ruc: l.ruc,
+    sede: l.sede,
+    ubicacionCampus: l.ubicacionCampus,
+    correo: l.correo,
+    telefono: l.telefono,
+    descripcion: l.descripcion ?? '',
+    logotipo: l.logotipo ?? '',
+    fotografias: Array.isArray(l.fotografias) ? l.fotografias : [],
+    tiempoEstimadoMin: Number(l.tiempoEstimadoMin ?? 15),
+    estado: l.estado ?? 'cerrado',
+    motivoSuspension: l.motivoSuspension ?? null,
+    calificacionPromedio: Number(l.calificacionPromedio ?? 0),
+    totalCalificaciones: Number(l.totalCalificaciones ?? 0),
+    horarioAtencion: horarios
+  };
+}
+
+export function normalizarCategoria(c) {
+  if (!c) return null;
+  return {
+    id: String(c.id),
+    localId: String(c.localId),
+    nombre: c.nombre,
+    orden: Number(c.orden ?? 1)
+  };
+}
+
+export function normalizarProducto(p) {
+  if (!p) return null;
+  return {
+    id: String(p.id),
+    localId: String(p.localId),
+    categoriaId: String(p.categoriaId),
+    nombre: p.nombre,
+    descripcion: p.descripcion ?? '',
+    precio: Number(p.precio ?? 0),
+    fotografia: p.fotografia ?? '',
+    tiempoPreparacionMin: Number(p.tiempoPreparacionMin ?? 5),
+    disponibilidad: p.disponibilidad ?? 'disponible',
+    gruposOpciones: Array.isArray(p.gruposOpciones)
+      ? p.gruposOpciones.map((g) => ({
+          id: String(g.id),
+          nombre: g.nombre,
+          obligatorio: Boolean(g.obligatorio),
+          tipo: g.tipo ?? 'unica',
+          maxSeleccion: Number(g.maxSeleccion ?? 1),
+          opciones: Array.isArray(g.opciones)
+            ? g.opciones.map((o) => ({
+                id: String(o.id),
+                nombre: o.nombre,
+                precioAdicional: Number(o.precioAdicional ?? 0)
+              }))
+            : []
+        }))
+      : []
+  };
+}
+
+export function normalizarPedido(p) {
+  if (!p) return null;
+  const comensal = p.comensal || null;
+  const comensalNombre = comensal
+    ? `${comensal.nombres ?? ''} ${comensal.apellidos ?? ''}`.trim()
+    : p.comensalNombre ?? 'Comensal';
+
+  const items = Array.isArray(p.detalles)
+    ? p.detalles.map((d) => ({
+        itemCarritoId: `det-${d.id}`,
+        productoId: String(d.productoId),
+        nombre: d.producto?.nombre ?? 'Producto',
+        fotografia: d.producto?.fotografia ?? '',
+        precioBase: Number(d.producto?.precio ?? d.precioUnitario ?? 0),
+        precioUnitario: Number(d.precioUnitario ?? 0),
+        cantidad: Number(d.cantidad ?? 1),
+        opcionesSeleccionadas: Array.isArray(d.opcionesSeleccionadas) ? d.opcionesSeleccionadas : [],
+        nota: d.nota ?? '',
+        subtotal: Number(d.subtotal ?? 0)
+      }))
+    : Array.isArray(p.items)
+      ? p.items
+      : [];
+
+  return {
+    id: String(p.id),
+    codigoPedido: p.codigoPedido,
+    comensalId: String(p.comensalId),
+    comensalNombre,
+    comensalCorreo: comensal?.correo ?? '',
+    comensalTelefono: comensal?.telefono ?? '',
+    comensalHistorial: comensal
+      ? `${comensal.pedidosTotales ?? 0} pedidos · ${comensal.pedidosNoRecogidos ?? 0} no recogidos`
+      : '',
+    localId: String(p.localId),
+    items,
+    total: Number(p.total ?? 0),
+    horaRecojo: p.horaRecojo,
+    horaRecibido: p.horaRecibido ?? null,
+    horaPreparacion: p.horaPreparacion ?? null,
+    horaListo: p.horaListo ?? null,
+    horaEntrega: p.horaEntrega ?? null,
+    fechaPedido: p.fechaPedido,
+    fechaHoraCreacion: p.fechaHoraCreacion,
+    estado: p.estado,
+    minutosRestantes: Number(p.minutosRestantes ?? 0),
+    vencido: Boolean(p.vencido),
+    vencidoMinutos: Number(p.vencidoMinutos ?? 0),
+    categoriaRechazo: p.categoriaRechazo ?? null,
+    motivoRechazo: p.motivoRechazo ?? null,
+    motivoCancelacion: p.motivoCancelacion ?? null,
+    calificado: Boolean(p.calificado)
+  };
+}
+
+export function normalizarValoracion(v) {
+  if (!v) return null;
+  const comensal = v.comensal || null;
+  return {
+    id: String(v.id),
+    pedidoId: String(v.pedidoId),
+    comensalId: String(v.comensalId),
+    comensalNombre: comensal
+      ? `${comensal.nombres ?? ''} ${comensal.apellidos ?? ''}`.trim()
+      : 'Comensal',
+    localId: String(v.localId),
+    puntajeLocal: Number(v.puntajeLocal ?? 0),
+    comentarioLocal: v.comentarioLocal ?? '',
+    fechaCalificacion: v.fechaCalificacion,
+    fechaEditableHasta: v.fechaEditableHasta ?? null,
+    productos: Array.isArray(v.productosCalificados)
+      ? v.productosCalificados.map((vp) => ({
+          productoId: String(vp.productoId),
+          nombre: vp.producto?.nombre ?? 'Producto',
+          puntaje: Number(vp.puntaje ?? 0),
+          comentario: vp.comentario ?? ''
+        }))
+      : []
+  };
+}
+
+function upsertInMemory(collectionName, item, prepend = false) {
+  if (!item) return null;
+  const list = memoryStore[collectionName];
+  const idx = list.findIndex((x) => x.id === item.id);
+  if (idx !== -1) {
+    memoryStore[collectionName] = list.map((x, i) => (i === idx ? item : x));
+  } else {
+    memoryStore[collectionName] = prepend ? [item, ...list] : [...list, item];
+  }
+  emitStorageUpdate(collectionName);
+  return item;
+}
+
+/* ==================== SINCRONIZACIÓN TOTAL CON EL BACKEND ==================== */
+
+export async function syncAllFromBackend() {
   try {
-    localStorage.setItem(key, JSON.stringify(items));
-    window.dispatchEvent(new CustomEvent('pw_storage_updated', { detail: { key, items } }));
+    const [locales, categorias, productos, pedidos, valoraciones, usuarios] = await Promise.all([
+      api.get('/locales'),
+      api.get('/categorias'),
+      api.get('/productos'),
+      api.get('/pedidos'),
+      api.get('/valoraciones'),
+      api.get('/usuarios')
+    ]);
+
+    memoryStore.locales = Array.isArray(locales) ? locales.map(normalizarLocal) : [];
+    memoryStore.categorias = Array.isArray(categorias) ? categorias.map(normalizarCategoria) : [];
+    memoryStore.productos = Array.isArray(productos) ? productos.map(normalizarProducto) : [];
+    memoryStore.pedidos = Array.isArray(pedidos) ? pedidos.map(normalizarPedido) : [];
+    memoryStore.valoraciones = Array.isArray(valoraciones) ? valoraciones.map(normalizarValoracion) : [];
+    memoryStore.usuarios = Array.isArray(usuarios) ? usuarios.map(normalizarUsuario) : [];
+
+    setBackendStatus(true);
+    emitStorageUpdate('all');
+    return true;
   } catch (error) {
-    console.error(`Error saving ${key} to storage:`, error);
+    console.warn('Backend no disponible. Se limpiaron los datos en memoria.', error?.message);
+    clearAllMemoryData();
+    return false;
   }
 }
 
-function getCurrentFormattedTime() {
-  const now = new Date();
-  return now.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', hour12: false });
+export function initializeStorage() {
+  clearLegacyBusinessStorage();
+  return syncAllFromBackend();
 }
 
-/* ==================== USUARIOS / AUTENTICACIÓN ==================== */
+/* ==================== USUARIOS / SESIÓN ==================== */
 export const usuariosService = {
-  getAll: () => getCollection(STORAGE_KEYS.USUARIOS),
-  getById: (id) => getCollection(STORAGE_KEYS.USUARIOS).find(u => u.id === id) || null,
-  getByEmail: (email) => getCollection(STORAGE_KEYS.USUARIOS).find(u => u.correo.toLowerCase() === email.toLowerCase()) || null,
+  getAll: () => memoryStore.usuarios,
+  getById: (id) => memoryStore.usuarios.find((u) => u.id === String(id)) || null,
+  getByEmail: (email) =>
+    memoryStore.usuarios.find((u) => u.correo.toLowerCase() === String(email).trim().toLowerCase()) || null,
 
-  create: (nuevoUsuario) => {
-    const usuarios = getCollection(STORAGE_KEYS.USUARIOS);
-    const usuarioConId = {
-      ...nuevoUsuario,
-      id: nuevoUsuario.id || `usr-${Date.now()}`,
-      fechaRegistro: new Date().toISOString(),
-      estadoCuenta: 'activo',
-      motivoBloqueo: null
-    };
-    usuarios.push(usuarioConId);
-    saveCollection(STORAGE_KEYS.USUARIOS, usuarios);
-    return usuarioConId;
+  async create(nuevoUsuario) {
+    try {
+      const creado = await api.post('/usuarios', nuevoUsuario);
+      return upsertInMemory('usuarios', normalizarUsuario(creado));
+    } catch (error) {
+      handleApiError(error);
+    }
   },
 
-  update: (id, updates) => {
-    const usuarios = getCollection(STORAGE_KEYS.USUARIOS);
-    const index = usuarios.findIndex(u => u.id === id);
-    if (index === -1) return null;
-    usuarios[index] = { ...usuarios[index], ...updates };
-    saveCollection(STORAGE_KEYS.USUARIOS, usuarios);
-    return usuarios[index];
+  async update(id, updates) {
+    try {
+      const actualizado = await api.put(`/usuarios/${id}`, updates);
+      return upsertInMemory('usuarios', normalizarUsuario(actualizado));
+    } catch (error) {
+      handleApiError(error);
+    }
   },
 
-  toggleBloqueo: (id, motivo) => {
-    const usuarios = getCollection(STORAGE_KEYS.USUARIOS);
-    const index = usuarios.findIndex(u => u.id === id);
-    if (index === -1) return null;
-    const actual = usuarios[index];
-    const nuevoEstado = actual.estadoCuenta === 'activo' ? 'bloqueado' : 'activo';
-    usuarios[index] = {
-      ...actual,
-      estadoCuenta: nuevoEstado,
-      motivoBloqueo: nuevoEstado === 'bloqueado' ? motivo : null
-    };
-    saveCollection(STORAGE_KEYS.USUARIOS, usuarios);
-    return usuarios[index];
+  async toggleBloqueo(id, motivoBloqueo) {
+    try {
+      const actualizado = await api.patch(`/usuarios/${id}/bloqueo`, { motivoBloqueo });
+      return upsertInMemory('usuarios', normalizarUsuario(actualizado));
+    } catch (error) {
+      handleApiError(error);
+    }
   },
 
   getCurrentSession: () => {
-    initializeStorage();
     try {
-      const data = localStorage.getItem(STORAGE_KEYS.SESSION);
+      const data = localStorage.getItem(SESSION_KEY);
       return data ? JSON.parse(data) : null;
     } catch {
       return null;
@@ -111,9 +338,9 @@ export const usuariosService = {
 
   setCurrentSession: (usuario) => {
     if (usuario) {
-      localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(usuario));
+      localStorage.setItem(SESSION_KEY, JSON.stringify(usuario));
     } else {
-      localStorage.removeItem(STORAGE_KEYS.SESSION);
+      localStorage.removeItem(SESSION_KEY);
     }
     window.dispatchEvent(new CustomEvent('pw_session_changed', { detail: usuario }));
   }
@@ -121,351 +348,256 @@ export const usuariosService = {
 
 /* ==================== LOCALES ==================== */
 export const localesService = {
-  getAll: () => getCollection(STORAGE_KEYS.LOCALES),
-  getById: (id) => getCollection(STORAGE_KEYS.LOCALES).find(l => l.id === id) || null,
+  getAll: () => memoryStore.locales,
+  getById: (id) => memoryStore.locales.find((l) => l.id === String(id)) || null,
 
-  create: (nuevoLocal) => {
-    const locales = getCollection(STORAGE_KEYS.LOCALES);
-    const local = { ...nuevoLocal, id: nuevoLocal.id || `loc-${Date.now()}` };
-    locales.push(local);
-    saveCollection(STORAGE_KEYS.LOCALES, locales);
-    return local;
+  async create(nuevoLocal) {
+    try {
+      const creado = await api.post('/locales', nuevoLocal);
+      return upsertInMemory('locales', normalizarLocal(creado));
+    } catch (error) {
+      handleApiError(error);
+    }
   },
 
-  update: (id, updates) => {
-    const locales = getCollection(STORAGE_KEYS.LOCALES);
-    const index = locales.findIndex(l => l.id === id);
-    if (index === -1) return null;
-    locales[index] = { ...locales[index], ...updates };
-    saveCollection(STORAGE_KEYS.LOCALES, locales);
-    return locales[index];
+  async update(id, updates) {
+    try {
+      const actualizado = await api.put(`/locales/${id}`, updates);
+      return upsertInMemory('locales', normalizarLocal(actualizado));
+    } catch (error) {
+      handleApiError(error);
+    }
   },
 
-  updateEstado: (id, nuevoEstado, motivo = null) => {
-    return localesService.update(id, {
-      estado: nuevoEstado,
-      motivoSuspension: nuevoEstado === 'suspendido' ? motivo : null
-    });
+  async updateEstado(id, nuevoEstado, motivo = null) {
+    try {
+      const actualizado = await api.patch(`/locales/${id}/estado`, {
+        estado: nuevoEstado,
+        motivoSuspension: nuevoEstado === 'suspendido' ? motivo : null
+      });
+      return upsertInMemory('locales', normalizarLocal(actualizado));
+    } catch (error) {
+      handleApiError(error);
+    }
   }
-
 };
-
-
 
 /* ==================== CATEGORÍAS Y PRODUCTOS ==================== */
 export const productosService = {
   getCategorias: (localId) => {
-    const cats = getCollection(STORAGE_KEYS.CATEGORIAS);
-    return localId ? cats.filter(c => c.localId === localId).sort((a, b) => a.orden - b.orden) : cats;
+    const cats = memoryStore.categorias;
+    return localId
+      ? cats.filter((c) => c.localId === String(localId)).sort((a, b) => a.orden - b.orden)
+      : cats;
   },
 
-  crearCategoria: (localId, nombre) => {
-    const categorias = getCollection(STORAGE_KEYS.CATEGORIAS);
-
-    const existentes = categorias.filter(
-      categoria => categoria.localId === localId
-    );
-
-    const nombreNormalizado = nombre.trim();
-
-    if (!nombreNormalizado) {
-      throw new Error("El nombre de la categoría es obligatorio.");
+  async crearCategoria(localId, nombre) {
+    try {
+      const creada = await api.post('/categorias', {
+        localId: Number(localId),
+        nombre: String(nombre).trim()
+      });
+      return upsertInMemory('categorias', normalizarCategoria(creada));
+    } catch (error) {
+      handleApiError(error);
     }
-
-    const duplicada = existentes.some(
-      categoria =>
-        categoria.nombre.trim().toLowerCase() ===
-        nombreNormalizado.toLowerCase()
-    );
-
-    if (duplicada) {
-      throw new Error("Ya existe una categoría con ese nombre.");
-    }
-
-    const siguienteOrden =
-      Math.max(0, ...existentes.map(c => Number(c.orden) || 0)) + 1;
-
-    const nuevaCategoria = {
-      id: `cat-${crypto.randomUUID()}`,
-      localId,
-      nombre: nombreNormalizado,
-      orden: siguienteOrden
-    };
-
-    categorias.push(nuevaCategoria);
-
-    saveCollection(STORAGE_KEYS.CATEGORIAS, categorias);
-
-    return nuevaCategoria;
   },
 
-  editarCategoria: (localId, categoriaId, nombre) => {
-    const categorias = getCollection(STORAGE_KEYS.CATEGORIAS);
-
-    const indice = categorias.findIndex(
-      categoria =>
-        categoria.id === categoriaId &&
-        categoria.localId === localId
-    );
-
-    if (indice === -1) {
-      throw new Error("Categoría no encontrada.");
+  async editarCategoria(_localId, categoriaId, nombre) {
+    try {
+      const actualizada = await api.put(`/categorias/${categoriaId}`, {
+        nombre: String(nombre).trim()
+      });
+      return upsertInMemory('categorias', normalizarCategoria(actualizada));
+    } catch (error) {
+      handleApiError(error);
     }
-
-    const nombreNormalizado = nombre.trim();
-
-    if (!nombreNormalizado) {
-      throw new Error("El nombre de la categoría es obligatorio.");
-    }
-
-    const duplicada = categorias.some(
-      categoria =>
-        categoria.localId === localId &&
-        categoria.id !== categoriaId &&
-        categoria.nombre.trim().toLowerCase() ===
-          nombreNormalizado.toLowerCase()
-    );
-
-    if (duplicada) {
-      throw new Error("Ya existe una categoría con ese nombre.");
-    }
-
-    categorias[indice] = {
-      ...categorias[indice],
-      nombre: nombreNormalizado
-    };
-
-    saveCollection(STORAGE_KEYS.CATEGORIAS, categorias);
-
-    return categorias[indice];
   },
 
-  eliminarCategoria: (localId, categoriaId) => {
-    const categorias = getCollection(STORAGE_KEYS.CATEGORIAS);
-
-    const existe = categorias.some(
-      categoria =>
-        categoria.id === categoriaId &&
-        categoria.localId === localId
-    );
-
-    if (!existe) {
-      throw new Error("Categoría no encontrada.");
+  async eliminarCategoria(_localId, categoriaId) {
+    try {
+      await api.delete(`/categorias/${categoriaId}`);
+      memoryStore.categorias = memoryStore.categorias.filter((c) => c.id !== String(categoriaId));
+      emitStorageUpdate('categorias');
+      return true;
+    } catch (error) {
+      handleApiError(error);
     }
-
-    const tieneProductos = getCollection(
-      STORAGE_KEYS.PRODUCTOS
-    ).some(
-      producto =>
-        producto.localId === localId &&
-        producto.categoriaId === categoriaId
-    );
-
-    if (tieneProductos) {
-      throw new Error(
-        "No puedes eliminar una categoría que contiene productos."
-      );
-    }
-
-    const restantes = categorias.filter(
-      categoria => categoria.id !== categoriaId
-    );
-
-    saveCollection(STORAGE_KEYS.CATEGORIAS, restantes);
-
-    return true;
   },
 
-  getAll: () => getCollection(STORAGE_KEYS.PRODUCTOS),
+  getAll: () => memoryStore.productos,
 
-  getByLocal: (localId) => {
-    return getCollection(STORAGE_KEYS.PRODUCTOS).filter(p => p.localId === localId);
-  },
+  getByLocal: (localId) => memoryStore.productos.filter((p) => p.localId === String(localId)),
 
-  getById: (id) => {
-    return getCollection(STORAGE_KEYS.PRODUCTOS).find(p => p.id === id) || null;
-  },
+  getById: (id) => memoryStore.productos.find((p) => p.id === String(id)) || null,
 
-  save: (producto) => {
-    const prods = getCollection(STORAGE_KEYS.PRODUCTOS);
-    if (producto.id) {
-      const index = prods.findIndex(p => p.id === producto.id);
-      if (index !== -1) {
-        prods[index] = { ...prods[index], ...producto };
-        saveCollection(STORAGE_KEYS.PRODUCTOS, prods);
-        return prods[index];
+  async save(producto) {
+    try {
+      const existe = producto.id && memoryStore.productos.some((p) => p.id === String(producto.id));
+      const payload = {
+        localId: Number(producto.localId),
+        categoriaId: Number(producto.categoriaId),
+        nombre: producto.nombre,
+        descripcion: producto.descripcion ?? '',
+        precio: Number(producto.precio),
+        fotografia: producto.fotografia ?? '',
+        tiempoPreparacionMin: Number(producto.tiempoPreparacionMin ?? 5),
+        disponibilidad: producto.disponibilidad ?? 'disponible'
+      };
+
+      if (Array.isArray(producto.gruposOpciones)) {
+        payload.gruposOpciones = producto.gruposOpciones.map((g) => ({
+          nombre: g.nombre,
+          obligatorio: Boolean(g.obligatorio),
+          tipo: g.tipo || 'unica',
+          maxSeleccion: Number(g.maxSeleccion ?? 1),
+          opciones: (g.opciones || []).map((o) => ({
+            nombre: o.nombre,
+            precioAdicional: Number(o.precioAdicional ?? 0)
+          }))
+        }));
       }
+
+      const resultado = existe
+        ? await api.put(`/productos/${producto.id}`, payload)
+        : await api.post('/productos', payload);
+
+      return upsertInMemory('productos', normalizarProducto(resultado));
+    } catch (error) {
+      handleApiError(error);
     }
-    const nuevo = {
-      ...producto,
-      id: producto.id || `prod-${Date.now()}`
-    };
-    prods.push(nuevo);
-    saveCollection(STORAGE_KEYS.PRODUCTOS, prods);
-    return nuevo;
   },
 
-  updateDisponibilidad: (id, disponibilidad) => {
-    return productosService.save({ id, disponibilidad });
+  async updateDisponibilidad(id, disponibilidad) {
+    try {
+      const actualizado = await api.patch(`/productos/${id}/disponibilidad`, { disponibilidad });
+      return upsertInMemory('productos', normalizarProducto(actualizado));
+    } catch (error) {
+      handleApiError(error);
+    }
   },
 
-  delete: (id) => {
-    const prods = getCollection(STORAGE_KEYS.PRODUCTOS).filter(p => p.id !== id);
-    saveCollection(STORAGE_KEYS.PRODUCTOS, prods);
-    return true;
+  async delete(id) {
+    try {
+      await api.delete(`/productos/${id}`);
+      memoryStore.productos = memoryStore.productos.filter((p) => p.id !== String(id));
+      emitStorageUpdate('productos');
+      return true;
+    } catch (error) {
+      handleApiError(error);
+    }
   }
 };
 
 /* ==================== PEDIDOS (HU-4 y HU-5) ==================== */
 export const pedidosService = {
-  getAll: () => getCollection(STORAGE_KEYS.PEDIDOS),
+  getAll: () => memoryStore.pedidos,
 
-  getByComensal: (comensalId) => {
-    return getCollection(STORAGE_KEYS.PEDIDOS).filter(p => p.comensalId === comensalId);
-  },
+  getByComensal: (comensalId) =>
+    memoryStore.pedidos.filter((p) => p.comensalId === String(comensalId)),
 
-  getByLocal: (localId) => {
-    return getCollection(STORAGE_KEYS.PEDIDOS).filter(p => p.localId === localId);
-  },
+  getByLocal: (localId) =>
+    memoryStore.pedidos.filter((p) => p.localId === String(localId)),
 
-  getById: (id) => {
-    return getCollection(STORAGE_KEYS.PEDIDOS).find(p => p.id === id) || null;
-  },
+  getById: (id) =>
+    memoryStore.pedidos.find((p) => p.id === String(id)) || null,
 
   getByCodigo: (codigo, localId = null) => {
-    const raw = codigo.trim().toUpperCase();
+    const raw = String(codigo || '').trim().toUpperCase();
     const normalized = raw.startsWith('PED-') ? raw : `PED-${raw}`;
-    return getCollection(STORAGE_KEYS.PEDIDOS).find(p => {
-      const matchesCode = p.codigoPedido.toUpperCase() === normalized || p.codigoPedido.toUpperCase() === raw;
-      const matchesLocal = localId ? p.localId === localId : true;
-      return matchesCode && matchesLocal;
-    }) || null;
+    return (
+      memoryStore.pedidos.find((p) => {
+        const matchesCode =
+          p.codigoPedido.toUpperCase() === normalized || p.codigoPedido.toUpperCase() === raw;
+        const matchesLocal = localId ? p.localId === String(localId) : true;
+        return matchesCode && matchesLocal;
+      }) || null
+    );
   },
 
-  create: (pedidoData) => {
-    const pedidos = getCollection(STORAGE_KEYS.PEDIDOS);
-    // Código público único entre los pedidos existentes (HU-4).
-    const usados = new Set(pedidos.map(p => p.codigoPedido));
-    let codigoAleatorio;
-    do {
-      codigoAleatorio = `PED-${Math.floor(1000 + Math.random() * 9000)}`;
-    } while (usados.has(codigoAleatorio));
-    const horaActual = getCurrentFormattedTime();
-    const ahora = new Date();
-    const fechaHoy = `${String(ahora.getDate()).padStart(2, '0')}/${String(ahora.getMonth() + 1).padStart(2, '0')}/${ahora.getFullYear()}`;
-    const nuevoPedido = {
-      ...pedidoData,
-      id: `ped-${Date.now()}`,
-      codigoPedido: codigoAleatorio,
-      horaRecibido: horaActual,
-      horaPreparacion: null,
-      horaListo: null,
-      horaEntrega: null,
-      fechaPedido: pedidoData.fechaPedido || fechaHoy, // antes quedaba fija en '15/09/2026'
-      fechaHoraCreacion: ahora.toISOString(),
-      estado: 'recibido',
-      minutosRestantes: pedidoData.minutosRestantes ?? 20,
-      vencido: false,
-      vencidoMinutos: 0,
-      categoriaRechazo: null,
-      motivoRechazo: null,
-      motivoCancelacion: null,
-      calificado: false
-    };
-    pedidos.unshift(nuevoPedido);
-    saveCollection(STORAGE_KEYS.PEDIDOS, pedidos);
-    return nuevoPedido;
+  async create(pedidoData) {
+    try {
+      const payload = {
+        comensalId: Number(pedidoData.comensalId),
+        localId: Number(pedidoData.localId),
+        horaRecojo: pedidoData.horaRecojo,
+        fechaPedido: pedidoData.fechaPedido,
+        minutosRestantes: pedidoData.minutosRestantes ?? 20,
+        items: (pedidoData.items || []).map((item) => ({
+          productoId: Number(item.productoId),
+          cantidad: Number(item.cantidad || 1),
+          opcionesSeleccionadas: item.opcionesSeleccionadas || [],
+          nota: item.nota || ''
+        }))
+      };
+
+      const creado = await api.post('/pedidos', payload);
+      return upsertInMemory('pedidos', normalizarPedido(creado), true);
+    } catch (error) {
+      handleApiError(error);
+    }
   },
 
-  updateEstado: (id, nuevoEstado, extra = {}) => {
-    const pedidos = getCollection(STORAGE_KEYS.PEDIDOS);
-    const index = pedidos.findIndex(p => p.id === id);
-    if (index === -1) return null;
-    pedidos[index] = {
-      ...pedidos[index],
-      estado: nuevoEstado,
-      ...extra
-    };
-    saveCollection(STORAGE_KEYS.PEDIDOS, pedidos);
-    return pedidos[index];
+  async updateEstado(id, nuevoEstado, extra = {}) {
+    try {
+      const actualizado = await api.patch(`/pedidos/${id}/estado`, {
+        estado: nuevoEstado,
+        ...extra
+      });
+      return upsertInMemory('pedidos', normalizarPedido(actualizado));
+    } catch (error) {
+      handleApiError(error);
+    }
   },
 
-  pasarAPreparacion: (id) => {
-    return pedidosService.updateEstado(id, 'en_preparacion', {
-      horaPreparacion: getCurrentFormattedTime()
-    });
-  },
+  pasarAPreparacion: (id) => pedidosService.updateEstado(id, 'en_preparacion'),
 
-  marcarComoListo: (id) => {
-    return pedidosService.updateEstado(id, 'listo', {
-      horaListo: getCurrentFormattedTime(),
-      minutosRestantes: 0
-    });
-  },
+  marcarComoListo: (id) => pedidosService.updateEstado(id, 'listo'),
 
-  volverARecibido: (id) => {
-    return pedidosService.updateEstado(id, 'recibido', {
-      horaPreparacion: null,
-      horaListo: null
-    });
-  },
+  volverARecibido: (id) => pedidosService.updateEstado(id, 'recibido'),
 
-  volverAPreparacion: (id) => {
-    return pedidosService.updateEstado(id, 'en_preparacion', {
-      horaListo: null
-    });
-  },
+  volverAPreparacion: (id) => pedidosService.updateEstado(id, 'en_preparacion'),
 
-  rechazar: (id, categoriaRechazo, motivoRechazo) => {
-    return pedidosService.updateEstado(id, 'rechazado', {
-      categoriaRechazo,
-      motivoRechazo,
-      vencido: false
-    });
-  },
+  rechazar: (id, categoriaRechazo, motivoRechazo) =>
+    pedidosService.updateEstado(id, 'rechazado', { categoriaRechazo, motivoRechazo }),
 
-  cancelar: (id, motivo) => {
-    return pedidosService.updateEstado(id, 'cancelado', {
-      motivoCancelacion: motivo,
-      vencido: false
-    });
-  },
+  cancelar: (id, motivoCancelacion) =>
+    pedidosService.updateEstado(id, 'cancelado', { motivoCancelacion }),
 
-  marcarNoRecogido: (id) => {
-    return pedidosService.updateEstado(id, 'no_recogido', {
-      vencido: false
-    });
-  },
+  marcarNoRecogido: (id) => pedidosService.updateEstado(id, 'no_recogido'),
 
-  entregar: (id, horaEntrega = null) => {
-    const hora = horaEntrega || getCurrentFormattedTime();
-    return pedidosService.updateEstado(id, 'entregado', {
-      horaEntrega: hora,
-      vencido: false,
-      minutosRestantes: 0
-    });
-  }
+  entregar: (id, horaEntrega = null) =>
+    pedidosService.updateEstado(id, 'entregado', horaEntrega ? { horaEntrega } : {})
 };
 
 /* ==================== VALORACIONES ==================== */
 export const valoracionesService = {
-  getAll: () => getCollection(STORAGE_KEYS.VALORACIONES),
-  getByLocal: (localId) => getCollection(STORAGE_KEYS.VALORACIONES).filter(v => v.localId === localId),
+  getAll: () => memoryStore.valoraciones,
 
-  create: (nuevaValoracion) => {
-    const vals = getCollection(STORAGE_KEYS.VALORACIONES);
-    const id = `val-${Date.now()}`;
-    const valoracion = {
-      ...nuevaValoracion,
-      id,
-      fechaCalificacion: new Date().toISOString()
-    };
-    vals.unshift(valoracion);
-    saveCollection(STORAGE_KEYS.VALORACIONES, vals);
+  getByLocal: (localId) =>
+    memoryStore.valoraciones.filter((v) => v.localId === String(localId)),
 
-    if (nuevaValoracion.pedidoId) {
-      pedidosService.updateEstado(nuevaValoracion.pedidoId, 'entregado', { calificado: true });
+  async create(nuevaValoracion) {
+    try {
+      const payload = {
+        pedidoId: Number(nuevaValoracion.pedidoId),
+        comensalId: Number(nuevaValoracion.comensalId),
+        localId: Number(nuevaValoracion.localId),
+        puntajeLocal: Number(nuevaValoracion.puntajeLocal),
+        comentarioLocal: nuevaValoracion.comentarioLocal ?? '',
+        productos: (nuevaValoracion.productos || []).map((p) => ({
+          productoId: Number(p.productoId),
+          puntaje: Number(p.puntaje),
+          comentario: p.comentario ?? ''
+        }))
+      };
+
+      const creada = await api.post('/valoraciones', payload);
+      const normalizada = upsertInMemory('valoraciones', normalizarValoracion(creada), true);
+      await syncAllFromBackend();
+      return normalizada;
+    } catch (error) {
+      handleApiError(error);
     }
-    return valoracion;
   }
 };

@@ -20,16 +20,26 @@ export function Header({ onOpenAuthModal, activeTab, setActiveTab, onShowNotific
 
   const isDarkMode = currentRole === 'local' || currentRole === 'administrador';
 
-  const handleEstadoLocalChange = (nuevoEstado) => {
+  const handleEstadoLocalChange = async (nuevoEstado) => {
     if (assignedLocal) {
-      localesService.updateEstado(assignedLocal.id, nuevoEstado);
-      setEstadoDropdownOpen(false);
-      if (onShowNotification) {
-        onShowNotification({
-          type: nuevoEstado === 'abierto' ? 'success' : 'info',
-          title: 'Estado del local actualizado',
-          message: `${assignedLocal.nombreComercial} ahora está ${nuevoEstado.toUpperCase()}.`
-        });
+      try {
+        await localesService.updateEstado(assignedLocal.id, nuevoEstado);
+        setEstadoDropdownOpen(false);
+        if (onShowNotification) {
+          onShowNotification({
+            type: nuevoEstado === 'abierto' ? 'success' : 'info',
+            title: 'Estado del local actualizado',
+            message: `${assignedLocal.nombreComercial} ahora está ${nuevoEstado.toUpperCase()}.`
+          });
+        }
+      } catch (err) {
+        if (onShowNotification) {
+          onShowNotification({
+            type: 'danger',
+            title: 'Error al actualizar estado',
+            message: err.message || 'No se pudo actualizar el estado del local.'
+          });
+        }
       }
     }
   };

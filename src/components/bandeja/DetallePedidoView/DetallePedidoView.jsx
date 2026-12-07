@@ -73,70 +73,94 @@ export function DetallePedidoView({ pedidoId, onBack, onShowNotification }) {
   };
 
   // Handlers de cambio de estado
-  const handleMarcarListo = () => {
-    pedidosService.marcarComoListo(pedido.id);
-    if (onShowNotification) {
-      onShowNotification({
-        type: 'success',
-        title: `Pedido ${pedido.codigoPedido} listo`,
-        message: 'El comensal ha recibido el aviso para acercarse a recoger su pedido.'
-      });
+  const handleMarcarListo = async () => {
+    try {
+      await pedidosService.marcarComoListo(pedido.id);
+      if (onShowNotification) {
+        onShowNotification({
+          type: 'success',
+          title: `Pedido ${pedido.codigoPedido} listo`,
+          message: 'El comensal ha recibido el aviso para acercarse a recoger su pedido.'
+        });
+      }
+    } catch (err) {
+      onShowNotification?.({ type: 'danger', title: 'Error', message: err.message });
     }
   };
 
-  const handlePasarAPreparacion = () => {
-    pedidosService.pasarAPreparacion(pedido.id);
-    if (onShowNotification) {
-      onShowNotification({
-        type: 'info',
-        title: `Pedido ${pedido.codigoPedido} en preparación`,
-        message: 'Se actualizó el estado a En preparación.'
-      });
+  const handlePasarAPreparacion = async () => {
+    try {
+      await pedidosService.pasarAPreparacion(pedido.id);
+      if (onShowNotification) {
+        onShowNotification({
+          type: 'info',
+          title: `Pedido ${pedido.codigoPedido} en preparación`,
+          message: 'Se actualizó el estado a En preparación.'
+        });
+      }
+    } catch (err) {
+      onShowNotification?.({ type: 'danger', title: 'Error', message: err.message });
     }
   };
 
-  const handleVolverARecibido = () => {
-    pedidosService.volverARecibido(pedido.id);
-    if (onShowNotification) {
-      onShowNotification({
-        type: 'info',
-        title: `Pedido ${pedido.codigoPedido} devuelto a recibido`,
-        message: 'El pedido regresó a la columna de Recibidos.'
-      });
+  const handleVolverARecibido = async () => {
+    try {
+      await pedidosService.volverARecibido(pedido.id);
+      if (onShowNotification) {
+        onShowNotification({
+          type: 'info',
+          title: `Pedido ${pedido.codigoPedido} devuelto a recibido`,
+          message: 'El pedido regresó a la columna de Recibidos.'
+        });
+      }
+    } catch (err) {
+      onShowNotification?.({ type: 'danger', title: 'Error', message: err.message });
     }
   };
 
-  const handleVolverAPreparacion = () => {
-    pedidosService.volverAPreparacion(pedido.id);
-    if (onShowNotification) {
-      onShowNotification({
-        type: 'info',
-        title: `Pedido ${pedido.codigoPedido} en preparación`,
-        message: 'El pedido regresó al estado En preparación.'
-      });
+  const handleVolverAPreparacion = async () => {
+    try {
+      await pedidosService.volverAPreparacion(pedido.id);
+      if (onShowNotification) {
+        onShowNotification({
+          type: 'info',
+          title: `Pedido ${pedido.codigoPedido} en preparación`,
+          message: 'El pedido regresó al estado En preparación.'
+        });
+      }
+    } catch (err) {
+      onShowNotification?.({ type: 'danger', title: 'Error', message: err.message });
     }
   };
 
-  const handleEntregar = () => {
-    pedidosService.entregar(pedido.id);
-    if (onShowNotification) {
-      onShowNotification({
-        type: 'success',
-        title: `Pedido ${pedido.codigoPedido} entregado`,
-        message: `Se registró la entrega a ${pedido.comensalNombre}.`
-      });
+  const handleEntregar = async () => {
+    try {
+      await pedidosService.entregar(pedido.id);
+      if (onShowNotification) {
+        onShowNotification({
+          type: 'success',
+          title: `Pedido ${pedido.codigoPedido} entregado`,
+          message: `Se registró la entrega a ${pedido.comensalNombre}.`
+        });
+      }
+    } catch (err) {
+      onShowNotification?.({ type: 'danger', title: 'Error', message: err.message });
     }
   };
 
-  const handleConfirmRechazo = (id, categoria, detalle) => {
-    pedidosService.rechazar(id, categoria, detalle);
-    setModalRechazoOpen(false);
-    if (onShowNotification) {
-      onShowNotification({
-        type: 'danger',
-        title: `Pedido ${pedido.codigoPedido} rechazado`,
-        message: `Motivo visible para el comensal: "${detalle}"`
-      });
+  const handleConfirmRechazo = async (id, categoria, detalle) => {
+    try {
+      await pedidosService.rechazar(id, categoria, detalle);
+      setModalRechazoOpen(false);
+      if (onShowNotification) {
+        onShowNotification({
+          type: 'danger',
+          title: `Pedido ${pedido.codigoPedido} rechazado`,
+          message: `Motivo visible para el comensal: "${detalle}"`
+        });
+      }
+    } catch (err) {
+      onShowNotification?.({ type: 'danger', title: 'Error', message: err.message });
     }
   };
 

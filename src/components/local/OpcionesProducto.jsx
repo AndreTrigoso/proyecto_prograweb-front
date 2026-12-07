@@ -148,7 +148,7 @@ export default function OpcionesProducto({ productoId, onVolver }) {
     return true;
   }
 
-  function guardar() {
+  async function guardar() {
     if (!validar()) return;
 
     try {
@@ -170,14 +170,14 @@ export default function OpcionesProducto({ productoId, onVolver }) {
         }))
       }));
 
-      const resultado = productosService.save({
+      const resultado = await productosService.save({
         ...actual,
         gruposOpciones: normalizados
       });
 
       if (!resultado) throw new Error("No se pudieron guardar las opciones.");
 
-      setGrupos(normalizados);
+      setGrupos(resultado.gruposOpciones ?? normalizados);
       setHayCambios(false);
       setTipoMensaje("exito");
       setMensaje("Opciones y agregados guardados correctamente.");

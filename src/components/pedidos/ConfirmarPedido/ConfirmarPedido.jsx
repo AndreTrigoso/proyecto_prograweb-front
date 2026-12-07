@@ -57,10 +57,10 @@ export default function ConfirmarPedido() {
   const avisoFranja = recibe && hora ? validarFranja(local, minutosPrep, hora, ocupacion, ahora) : null;
   const puedeConfirmar = recibe && hora && !avisoFranja;
 
-  const confirmar = () => {
+  const confirmar = async () => {
     setError(null);
     try {
-      const pedido = misPedidosService.confirmar({ usuario: currentUser, localId, items, horaRecojo: hora });
+      const pedido = await misPedidosService.confirmar({ usuario: currentUser, localId, items, horaRecojo: hora });
       setConfirmado(pedido.id);
       clearCart();
     } catch (e) {

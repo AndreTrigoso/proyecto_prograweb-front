@@ -48,7 +48,7 @@ export default function DisponibilidadLocal() {
     setMensaje("");
   }
 
-  function guardarEstado() {
+  async function guardarEstado() {
     const motivoFinal = estadoActual === "suspendido"
       ? (estadoElegido === null ? local.motivoSuspension ?? "" : motivo).trim()
       : null;
@@ -70,7 +70,7 @@ export default function DisponibilidadLocal() {
     if (!window.confirm(`¿Cambiar el estado del local a ${estadoActual}?`)) return;
 
     try {
-      cambiarEstadoLocal(estadoActual, motivoFinal);
+      await cambiarEstadoLocal(estadoActual, motivoFinal);
       setEstadoElegido(null);
       notificar("Estado del local actualizado correctamente.");
     } catch (error) {
@@ -78,7 +78,7 @@ export default function DisponibilidadLocal() {
     }
   }
 
-  function cambiarProducto(producto, valor) {
+  async function cambiarProducto(producto, valor) {
     if (producto.localId !== localId) {
       notificar("El producto no pertenece a tu local.", "error");
       return;
@@ -92,7 +92,7 @@ export default function DisponibilidadLocal() {
         throw new Error("Producto no encontrado.");
       }
 
-      const resultado = productosService.updateDisponibilidad(actual.id, valor);
+      const resultado = await productosService.updateDisponibilidad(actual.id, valor);
       if (!resultado) throw new Error("No se pudo actualizar el producto.");
 
       notificar(
@@ -103,7 +103,7 @@ export default function DisponibilidadLocal() {
     }
   }
 
-  function restablecerTodos() {
+  async function restablecerTodos() {
     if (agotados.length === 0) return;
 
     if (!window.confirm(
@@ -111,17 +111,17 @@ export default function DisponibilidadLocal() {
     )) return;
 
     try {
-      agotados.forEach(producto => {
+      for (const producto of agotados) {
         const actual = productosService.getById(producto.id);
         if (!actual || actual.localId !== localId) {
           throw new Error(`No se pudo verificar "${producto.nombre}".`);
         }
 
-        const resultado = productosService.updateDisponibilidad(
+        const resultado = await productosService.updateDisponibilidad(
           actual.id, "disponible"
         );
         if (!resultado) throw new Error(`No se pudo recuperar "${producto.nombre}".`);
-      });
+      }
       notificar("Se restablecieron los productos agotados.");
     } catch (error) {
       notificar(error.message || "No se pudo completar la operación.", "error");

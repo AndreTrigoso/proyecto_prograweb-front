@@ -152,7 +152,7 @@ export default function HorarioLocal() {
     return Object.keys(nuevosErrores).length === 0;
   }
 
-  function guardarCambios() {
+  async function guardarCambios() {
     if (!validarHorarios()) {
       setMensaje("Revisa los horarios señalados antes de guardar.");
       setTipoMensaje("error");
@@ -160,7 +160,7 @@ export default function HorarioLocal() {
     }
 
     try {
-      actualizarHorario(
+      await actualizarHorario(
         horarios.map(horario => ({ ...horario }))
       );
 

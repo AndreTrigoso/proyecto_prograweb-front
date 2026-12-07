@@ -15,12 +15,12 @@ import './EntregaCodigoView.css';
  */
 export function EntregaCodigoView({ onSelectPedido, onShowNotification }) {
   const { currentUser } = useAuth();
-  const { pedidos } = useData();
+  const { pedidos, locales } = useData();
 
   const [codigoInput, setCodigoInput] = useState('PED-4835');
   const [codigoBuscado, setCodigoBuscado] = useState('PED-4835');
 
-  const activeLocalId = currentUser?.localId || 'loc-central';
+  const activeLocalId = currentUser?.localId || locales[0]?.id || null;
 
   // Buscar el pedido de forma reactiva en los pedidos del local actual
   const buscarPedido = (codigo) => {
@@ -47,15 +47,19 @@ export function EntregaCodigoView({ onSelectPedido, onShowNotification }) {
     setCodigoBuscado(formatted);
   };
 
-  const handleConfirmarEntrega = () => {
+  const handleConfirmarEntrega = async () => {
     if (!pedidoEncontrado) return;
-    const actualizado = pedidosService.entregar(pedidoEncontrado.id);
-    if (onShowNotification && actualizado) {
-      onShowNotification({
-        type: 'success',
-        title: `Entrega confirmada (${actualizado.codigoPedido})`,
-        message: `El pedido de ${actualizado.comensalNombre} fue marcado como entregado a las ${actualizado.horaEntrega}.`
-      });
+    try {
+      const actualizado = await pedidosService.entregar(pedidoEncontrado.id);
+      if (onShowNotification && actualizado) {
+        onShowNotification({
+          type: 'success',
+          title: `Entrega confirmada (${actualizado.codigoPedido})`,
+          message: `El pedido de ${actualizado.comensalNombre} fue marcado como entregado a las ${actualizado.horaEntrega}.`
+        });
+      }
+    } catch (err) {
+      onShowNotification?.({ type: 'danger', title: 'Error', message: err.message });
     }
   };
 

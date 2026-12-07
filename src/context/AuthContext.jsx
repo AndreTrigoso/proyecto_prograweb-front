@@ -8,11 +8,33 @@ export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(() => authService.restoreSession());
 
   useEffect(() => {
+    let activo = true;
+
+    // Valida la sesión contra el backend real: si el backend está apagado, cierra sesión automáticamente.
+    authService.verifySession().then((usuarioVerificado) => {
+      if (activo) {
+        setCurrentUser(usuarioVerificado);
+      }
+    });
+
     const handleSessionChange = (e) => {
       setCurrentUser(e.detail);
     };
+    const handleBackendStatus = (e) => {
+      if (e.detail && e.detail.online === false) {
+        authService.logout();
+        setCurrentUser(null);
+      }
+    };
+
     window.addEventListener('pw_session_changed', handleSessionChange);
-    return () => window.removeEventListener('pw_session_changed', handleSessionChange);
+    window.addEventListener('pw_backend_status', handleBackendStatus);
+
+    return () => {
+      activo = false;
+      window.removeEventListener('pw_session_changed', handleSessionChange);
+      window.removeEventListener('pw_backend_status', handleBackendStatus);
+    };
   }, []);
 
   const login = async (email, password, remember = false) => {
@@ -38,7 +60,6 @@ export function AuthProvider({ children }) {
     return user;
   };
 
-  // Helper para alternar rápidamente entre roles durante desarrollo y evaluación
   const switchRole = (rol, userId = null) => {
     if (rol === 'visitante') {
       logout();
@@ -47,9 +68,9 @@ export function AuthProvider({ children }) {
     const allUsers = usuariosService.getAll();
     let target = null;
     if (userId) {
-      target = allUsers.find(u => u.id === userId);
+      target = allUsers.find((u) => u.id === String(userId));
     } else {
-      target = allUsers.find(u => u.rol === rol);
+      target = allUsers.find((u) => u.rol === rol);
     }
     if (target) {
       usuariosService.setCurrentSession(target);
